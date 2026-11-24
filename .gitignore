@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+.venv/
+data/raw/*
+data/processed/*
+reports/figures/*
+reports/tables/*
+models/*
+!data/raw/.gitkeep
+!data/processed/.gitkeep
+!reports/figures/.gitkeep
+!reports/tables/.gitkeep
+diabetes_large_dataset.csv

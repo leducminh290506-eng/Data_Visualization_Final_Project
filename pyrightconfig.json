@@ -1,0 +1,11 @@
+{
+  "include": [
+    "src",
+    "tests",
+    "notebooks",
+    "*.py"
+  ],
+  "extraPaths": [
+    "src"
+  ]
+}
