@@ -1,9 +1,25 @@
-"""Run the reproducible diabetes research workflow.
+"""[DEPRECATED] Legacy analysis script — use run_full_research.py instead.
 
-The script writes auditable CSV summaries and model metrics to reports/.
-It intentionally excludes glycemic and post-diagnosis variables from primary
-prediction because the target-generation mechanism is not independently known.
+This file is preserved for historical reference only.  It implements an older
+single-pass permutation approach (trained on a subsample, evaluated on a
+*validation* subsample) that:
+
+  - Does NOT perform cross-validation stability analysis.
+  - Does NOT generate any figures.
+  - Does NOT match the published results in the README / paper.
+
+To reproduce all published results, run::
+
+    python run_full_research.py
+
+Do NOT use this script for any research reporting or academic submission.
 """
+raise SystemExit(
+    "\n"
+    "ERROR: run_analysis.py is deprecated.\n"
+    "       Run  python run_full_research.py  instead.\n"
+)
+
 import sys
 from pathlib import Path
 

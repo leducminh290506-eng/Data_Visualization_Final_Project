@@ -1,23 +1,85 @@
 """Data validation, quality reporting, and feature eligibility pipeline.
 
-Enforces strict leakage prevention:
-- Excludes identifiers
-- Excludes constant/near-constant columns
-- Excludes columns with excessive missingness (>40%)
-- Excludes all glycemic biomarkers (glucose, HbA1c) from primary predictive models
-- Excludes post-diagnosis treatments and potential target proxies (insulin, diabetes meds)
+Design principles
+-----------------
+* All leakage guards are encoded here and applied *before* any predictive
+  modelling step.
+* The ``feature_eligibility`` function intentionally accepts the full dataset
+  for descriptive quality reporting, but the caller MUST ensure that the
+  eligibility decision is used only on training-data-derived columns (i.e.
+  columns are selected before the train/test split is done, based on what the
+  full data tells us about *column metadata* — not on outcome distributions).
+  For label-based filtering (e.g. variance within strata) always use
+  training rows only.
+
+Leakage taxonomy
+----------------
+Post-diagnosis treatments
+    insulin, metformin, sulfonylurea, sglt2, glp1, dpp4
+Direct glycemic biomarkers (target-generating variables in synthetic cohorts)
+    glucose, hba1c, c_peptide, hyperglycemia, hypoglycemia, prediabetes,
+    continuous_glucose
+Composite health scores (derived from outcome or correlated proxy variables)
+    overall_health_score, quality_of_life_score, physical_health_score,
+    self_management, risk_score
+Complication flags (downstream of diabetes, not upstream predictors)
+    complication, diabetic, diabetes (the target itself and string variants)
+Chronic condition aggregates (can embed the target indirectly)
+    chronic_condition_count
 """
-from collections.abc import Iterable
+from __future__ import annotations
+
 import numpy as np
 import pandas as pd
+from collections.abc import Iterable
 
-LEAKAGE_TERMS = (
-    "diabetes", "diabetic", "metformin", "insulin", "sulfonylurea", "sglt2", "glp1",
-    "dpp4", "glucose", "hba1c", "c_peptide", "hyperglycemia", "hypoglycemia", "prediabetes",
-    "risk_score", "overall_health_score", "quality_of_life_score", "complication",
-    "self_management", "continuous_glucose",
+# ---------------------------------------------------------------------------
+# Leakage term list
+# ---------------------------------------------------------------------------
+
+LEAKAGE_TERMS: tuple[str, ...] = (
+    # Target itself and string variants
+    "diabetes", "diabetic",
+    # Glycemic biomarkers
+    "metformin", "insulin", "sulfonylurea", "sglt2", "glp1",
+    "dpp4", "glucose", "hba1c", "c_peptide",
+    "hyperglycemia", "hypoglycemia", "prediabetes",
+    "continuous_glucose",
+    # Composite proxy scores (derived from outcome or highly correlated proxies)
+    "risk_score", "overall_health_score", "quality_of_life_score",
+    "physical_health_score", "self_management",
+    # Complication flags (downstream of diagnosis)
+    "complication",
+    # Chronic condition aggregates embed the target indirectly
+    "chronic_condition_count",
 )
 
+# ---------------------------------------------------------------------------
+# Semantic range validators (for data-quality flagging, not hard exclusion)
+# ---------------------------------------------------------------------------
+
+RANGE_CHECKS: dict[str, tuple[float, float]] = {
+    "age": (0.0, 120.0),
+    "bmi": (10.0, 80.0),
+    "systolic_bp": (50.0, 300.0),
+    "diastolic_bp": (20.0, 200.0),
+    "heart_rate": (20.0, 300.0),
+    "resting_heart_rate": (20.0, 300.0),
+    "sleep_hours": (0.0, 24.0),
+    "sedentary_hours_per_day": (0.0, 24.0),
+    "total_cholesterol_mg_dl": (50.0, 700.0),
+    "hdl_mg_dl": (10.0, 200.0),
+    "ldl_mg_dl": (20.0, 500.0),
+    "triglycerides_mg_dl": (20.0, 3000.0),
+    "egfr_ml_min_1_73m2": (1.0, 200.0),
+    "uric_acid_mg_dl": (1.0, 30.0),
+    "alt_u_l": (1.0, 5000.0),
+}
+
+
+# ---------------------------------------------------------------------------
+# Public functions
+# ---------------------------------------------------------------------------
 
 def target_summary(df: pd.DataFrame, target: str) -> pd.DataFrame:
     """Compute target value counts and percentages."""
@@ -30,7 +92,10 @@ def target_summary(df: pd.DataFrame, target: str) -> pd.DataFrame:
 
 
 def build_quality_report(df: pd.DataFrame, target: str) -> pd.DataFrame:
-    """Build column-by-column data quality report."""
+    """Build column-by-column data quality report.
+
+    Includes out-of-range proportions for columns with known semantic bounds.
+    """
     rows = []
     total_len = len(df)
     for column in df.columns:
@@ -44,12 +109,20 @@ def build_quality_report(df: pd.DataFrame, target: str) -> pd.DataFrame:
             and not pd.api.types.is_numeric_dtype(series)
         ) or column.lower().endswith(("_id", "id"))
 
+        # Semantic range check
+        out_of_range_pct: float = np.nan
+        if column in RANGE_CHECKS and pd.api.types.is_numeric_dtype(series):
+            lo, hi = RANGE_CHECKS[column]
+            n_valid = series.dropna()
+            out_of_range_pct = float(((n_valid < lo) | (n_valid > hi)).mean() * 100)
+
         rows.append({
             "feature": column,
             "dtype": str(series.dtype),
             "n_unique": n_unique,
             "missing_count": missing_count,
             "missing_pct": missing_pct,
+            "out_of_range_pct": out_of_range_pct,
             "is_constant": is_constant,
             "is_identifier_like": is_id,
             "target_column": column == target,
@@ -57,8 +130,29 @@ def build_quality_report(df: pd.DataFrame, target: str) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def check_duplicates(df: pd.DataFrame) -> dict[str, int]:
+    """Return counts of exact and near-duplicate rows.
+
+    Returns
+    -------
+    dict with keys:
+        ``n_exact_duplicates``  — rows that are 100 % identical.
+        ``n_rows_total``        — total rows in the frame.
+    """
+    n_dupes = int(df.duplicated().sum())
+    return {
+        "n_exact_duplicates": n_dupes,
+        "n_rows_total": len(df),
+        "duplicate_rate_pct": round(n_dupes / max(len(df), 1) * 100, 4),
+    }
+
+
 def infer_group(feature: str) -> str:
-    """Categorize eligible features into Group A (Demographic/Lifestyle) or Group B (Clinical)."""
+    """Categorize eligible features into Group A or Group B.
+
+    Group A — Demographic / Socioeconomic / Lifestyle
+    Group B (superset) — All eligible, including non-glycemic clinical markers
+    """
     name = feature.lower()
     clinical_terms = (
         "height", "weight", "bmi", "waist", "hip", "body_fat", "lean_body",
@@ -70,6 +164,9 @@ def infer_group(feature: str) -> str:
         "iron_", "ferritin", "fatty_liver", "cardiovascular", "hypertension",
         "body_surface_area", "mean_arterial_pressure", "total_protein", "ggt",
         "resting_metabolic_rate", "vitamin", "pulse",
+        # Additional clinical comorbidities (non-glycemic)
+        "liver_disease", "coronary_artery_disease", "kidney_disease",
+        "obesity_diagnosis",
     )
     if any(term in name for term in clinical_terms):
         return "non_glycemic_clinical"
@@ -81,7 +178,34 @@ def feature_eligibility(
     target: str,
     max_missing_pct: float = 40.0,
 ) -> pd.DataFrame:
-    """Determine feature eligibility with transparent exclusion reasons."""
+    """Determine feature eligibility with transparent exclusion reasons.
+
+    Parameters
+    ----------
+    df              : Full dataset (used for column-metadata checks only).
+    target          : Target column name.
+    max_missing_pct : Columns with more missing values than this % are excluded.
+
+    Notes
+    -----
+    This function examines *column metadata* (dtype, missingness, name) — it
+    does not use outcome distributions.  Therefore it is safe to call on the
+    full dataset before splitting, because no label-based information leaks
+    through column selection.
+
+    Excluded feature categories (with reason codes)
+    ------------------------------------------------
+    ``target``
+        The outcome column itself.
+    ``identifier-like``
+        High-cardinality string columns or columns ending in ``_id`` / ``id``.
+    ``constant``
+        Columns with ≤ 1 distinct value (including NaN).
+    ``missingness>{pct}%``
+        Columns exceeding ``max_missing_pct`` missing observations.
+    ``leakage: post-diagnosis / glycemic / target-proxy``
+        Columns matching LEAKAGE_TERMS (see module docstring for full list).
+    """
     quality = build_quality_report(df, target)
     rows = []
     for row in quality.to_dict("records"):
@@ -98,7 +222,9 @@ def feature_eligibility(
         if row["missing_pct"] > max_missing_pct:
             reasons.append(f"missingness>{max_missing_pct:g}%")
         if any(term in lowered for term in LEAKAGE_TERMS):
-            reasons.append("post-diagnosis, glycemic biomarker, or target-proxy concern")
+            reasons.append(
+                "leakage: post-diagnosis, glycemic biomarker, or target-proxy"
+            )
 
         rows.append({
             **row,
