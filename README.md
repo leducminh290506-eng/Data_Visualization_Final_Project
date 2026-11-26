@@ -2,7 +2,7 @@
 
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Tests: 39 passing](https://img.shields.io/badge/tests-39%20passing-brightgreen.svg)]()
+[![Tests: 31 passing](https://img.shields.io/badge/tests-31%20passing-brightgreen.svg)]()
 
 ## 1. Project Overview & Research Objectives
 
@@ -14,28 +14,41 @@ The research addresses three foundational questions:
 * **RQ2 (Adjusted Factors Associated with Diabetes Status):** Which demographic, lifestyle, and non-glycemic clinical factors remain significantly associated with diabetes status after multivariable adjustment?
 * **RQ3 (Predictive Value of Clinical Indicators):** Does incorporating non-glycemic clinical indicators improve diabetes classification compared with using demographic, socioeconomic, and lifestyle indicators alone?
 
-> **Scientific Scope:** This is an academic research study designed to evaluate statistical associations and comparative predictive capacity. It is **not** a clinical diagnostic system. All results reflect *adjusted statistical associations*, not causal relationships.
+> **Scientific Scope:** This is an academic research study designed to evaluate statistical associations and comparative predictive capacity. It is **not** a clinical diagnostic system. All inferential findings reflect *adjusted statistical associations*, not causal relationships.
 
 ---
 
-## 2. Dataset Verification & Leakage Safeguards
+## 2. Dataset Verification, Grouping & Leakage Safeguards
 
-* **Source:** Kaggle Diabetes Dataset (`diabetes_large_dataset.csv` — extracted automatically from `diabetes_dataset.zip`).
+* **Source:** Kaggle Diabetes Dataset (`diabetes_dataset.zip` containing `diabetes_large_dataset.csv`). When `load_csv(DATA_PATH)` runs on a fresh setup where the CSV has not yet been extracted, it automatically extracts `diabetes_large_dataset.csv` from `diabetes_dataset.zip`.
 * **Dimensions:** 100,000 observations × 209 attributes.
-* **Target Missingness:** 2,020 records have missing target values and are excluded from supervised modelling, leaving 97,980 usable records (28.0 % positive diabetes prevalence).
-* **Duplicate rows:** 0 exact duplicates detected.
+* **Target Missingness:** 2,020 records have missing target values (`NaN`) and are excluded from supervised modelling, leaving 97,980 usable records (28.0% positive diabetes prevalence; 70,573 non-diabetic, 27,407 diabetic).
+* **Duplicate Rows:** 0 exact duplicate rows detected (`0.00%`).
+* **Stratified Partitioning (70 / 15 / 15):**
+  - Training: `68,586` rows (prevalence `0.279722`)
+  - Validation: `14,697` rows (prevalence `0.279717`)
+  - Test (untouched until final evaluation): `14,697` rows (prevalence `0.279717`)
 
-### Strict Leakage Prevention
+### Strict Leakage Prevention & Training-Only Filtering
 
-| Category | Examples | Reason excluded |
+Descriptive data quality auditing (`build_quality_report`) is separated from predictive feature eligibility (`feature_eligibility`). Predictive feature filtering, feature selection, and preprocessing are performed **strictly on the training partition (`train_df`)** after the 70/15/15 stratified split (`54` features excluded; `155` eligible).
+
+| Category | Examples | Reason Excluded |
 |---|---|---|
-| Direct glycemic biomarkers | fasting_glucose, HbA1c, postprandial_glucose | Target-generating variables in synthetic cohorts |
-| Post-diagnosis treatments | insulin, metformin, sulfonylurea, GLP-1, SGLT2 | Downstream of diagnosis — not upstream predictors |
-| Composite health scores | physical_health_score, overall_health_score, quality_of_life_score | Derived from or correlated with the target |
-| Complication flags | complication_* | Downstream of diabetes |
-| Chronic condition aggregates | chronic_condition_count | Embeds the target indirectly |
+| Target & identifier columns | `diabetes_status`, `diabetes_type`, `patient_id`, `record_id` | Target or non-predictive identifier |
+| Excessive missingness (>40%) | `age_at_menopause` | Exceeds missingness threshold on training data |
+| Direct glycemic biomarkers | `fasting_glucose_mg_dl`, `hba1c_percent`, `c_peptide_ng_ml`, `insulin_resistance_index` | Target-generating / direct diagnostic markers |
+| Post-diagnosis treatments & monitoring | `insulin_use`, `metformin_use`, `sulfonylurea_use`, `continuous_glucose_monitor` | Downstream of diagnosis |
+| Deterministic target-sum aggregate | `chronic_condition_count` | Empirically verified exact algebraic sum of 7 binary conditions + `diabetes_status` ($R^2 = 1.0$) |
+| Composite post-diagnosis / risk scores | `physical_health_score`, `overall_health_score`, `quality_of_life_score`, `diabetes_risk_score` | Directly encodes `diabetes_status` (e.g., `physical_health_score` $r = -0.578$) or derived disease risk |
+| Complication flags & diabetes family history | `diabetic_retinopathy`, `cardiovascular_complication`, `family_history_diabetes` | Downstream complications or conservative leakage policy |
 
-> All preprocessing and feature selection pipelines are fitted **strictly on training data** (70 %), with final model evaluation executed once on an untouched test partition (15 %).
+### Feature Sets & Ambiguity Review
+
+* **Feature Set A (`68` eligible features):** Strictly demographic, socioeconomic, geographic/environmental, and lifestyle/behavioural indicators (including dietary variables such as `fast_food_frequency`, `breakfast_frequency`, `sodium_mg_per_day`).
+* **Feature Set B (`155` eligible features):** Superset containing **all 68 Feature Set A variables** plus **87 eligible non-glycemic clinical indicators** (anthropometrics, vitals, lipid/renal/hepatic/hematology labs, clinical diagnoses such as `obesity_diagnosis`, `hyperlipidemia`, `liver_disease`, `coronary_artery_disease`, and clinical treatments/utilization).
+* **Unclassified Guard:** Any unrecognized variable is assigned to `unclassified_review` rather than silently defaulting into Feature Set A (`0` unclassified columns in the current dataset).
+* **Ambiguous Variables Flagged for Review (`feature_review_flags.csv`):** `12` clinical comorbidities and treatment/utilization variables (e.g., `coronary_artery_disease`, `stroke_history`, `kidney_disease`, `statin_use`, `blood_pressure_medication`, `hospitalization_history`, `emergency_visit_history`, `nutritionist_visits_per_year`) are placed in Group B (never Group A) and explicitly flagged for domain review because they may partially reflect downstream sequelae or confounding by indication.
 
 ---
 
@@ -43,11 +56,11 @@ The research addresses three foundational questions:
 
 ```text
 Final_Project/
-├── diabetes_dataset.zip             ← Source data (auto-extracted on first run)
-├── diabetes_large_dataset.csv       ← Extracted CSV (100 k × 209)
-├── run_full_research.py             ← CANONICAL end-to-end pipeline
-├── run_analysis.py                  ← [DEPRECATED] raises SystemExit with message
-├── requirements.txt                 ← All dependencies incl. shap, jupyter, pytest
+├── diabetes_dataset.zip             <- Source archive (auto-extracted on first load)
+├── diabetes_large_dataset.csv       <- Extracted CSV (100,000 x 209)
+├── run_full_research.py             <- CANONICAL end-to-end pipeline
+├── run_analysis.py                  <- [DEPRECATED] exits with redirect to run_full_research.py
+├── requirements.txt                 <- All dependencies incl. shap, jupyter, pytest
 ├── pyproject.toml
 ├── notebooks/
 │   ├── 01_data_understanding.ipynb
@@ -58,25 +71,25 @@ Final_Project/
 │   ├── 06_machine_learning_comparison.ipynb
 │   └── 07_final_visualizations.ipynb
 ├── src/diabetes_project/
-│   ├── config.py                    ← Paths + auto-extraction from zip
+│   ├── config.py                    <- Canonical paths and experiment constants
 │   ├── data/
-│   │   ├── load_data.py
-│   │   └── validation.py            ← Leakage guards, quality report, duplicate check
+│   │   ├── load_data.py             <- CSV loader with zip auto-extraction
+│   │   └── validation.py            <- Quality report, duplicate check, grouping & leakage rules
 │   ├── analysis/
-│   │   ├── statistics.py            ← Mann-Whitney + Cliff's δ + BH FDR
-│   │   ├── feature_selection.py     ← CV permutation importance + SHAP
-│   │   └── logistic_analysis.py     ← Statsmodels logit + VIF + attrition report
+│   │   ├── statistics.py            <- Mann-Whitney + Cliff's delta (bootstrap CI), Chi-square/Fisher, BH FDR
+│   │   ├── feature_selection.py     <- 5-fold CV permutation importance + TreeSHAP
+│   │   └── logistic_analysis.py     <- Statsmodels logit + attrition tracking + VIF diagnostics
 │   ├── modeling/
-│   │   └── pipeline.py              ← sklearn pipelines + bootstrap CI
+│   │   └── pipeline.py              <- sklearn pipelines + bootstrap & paired-diff CIs
 │   └── visualization/
-│       └── plots.py                 ← 12 × 300 DPI publication figures
+│       └── plots.py                 <- 12 publication figures (300 DPI)
 ├── tests/
 │   ├── conftest.py
-│   ├── test_full_pipeline.py        ← 39 unit + integration tests
+│   ├── test_full_pipeline.py
 │   └── test_validation.py
 └── reports/
-    ├── figures/                     ← 12 × PNG at 300 DPI
-    └── tables/                      ← CSV audit tables
+    ├── figures/                     <- 12 PNG figures at 300 DPI
+    └── tables/                      <- Auditable CSV summaries & cache metadata
 ```
 
 ---
@@ -87,172 +100,119 @@ Final_Project/
 # 1. Navigate to project root
 cd d:\Final_Project
 
-# 2. Create and activate virtual environment (recommended)
+# 2. Create and activate a clean virtual environment
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 
-# 3. Install all dependencies (includes shap, jupyter, pytest)
+# 3. Install all dependencies (includes pandas, scikit-learn, statsmodels, shap, jupyter, pytest)
 python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
 
-# 4. Install project package in editable mode
+# 4. Install local package in editable mode
 python -m pip install -e .
 ```
 
-> **Note:** `diabetes_large_dataset.csv` is extracted automatically from `diabetes_dataset.zip` on first import of `diabetes_project.config` if the CSV is absent.
+> **Dataset setup:** Keeping `diabetes_dataset.zip` in the project root is sufficient — `load_csv(DATA_PATH)` automatically extracts `diabetes_large_dataset.csv` if it does not yet exist.
 
 ---
 
 ## 5. Reproducing All Results
 
-### End-to-End Pipeline (canonical)
+### Running the Canonical Pipeline
 ```powershell
 python .\run_full_research.py
 ```
 
-Outputs all 12 figures → `reports/figures/` and all CSV tables → `reports/tables/`.
+This regenerates all audit CSVs in `reports/tables/` and all 12 figures in `reports/figures/`.
 
-**Cache invalidation:** Permutation importance CSVs are recomputed automatically when:
-- The cache file is absent
-- The dataset file (`diabetes_large_dataset.csv`) was modified after the cache was written
-- The cache lacks the `stability_score` column (old pipeline version)
+**Cache invalidation:** Permutation importance results (`permutation_importance_group_A.csv`, `permutation_importance_group_B.csv`) are paired with SHA-256 signatures in `reports/tables/permutation_cache_meta.json`. The cache is automatically invalidated and recomputed whenever the dataset file, candidate feature lists, model configuration, CV/sampling settings, or CSV schema change.
 
-### Automated Test Suite
+### Running the Automated Test Suite
 ```powershell
 python -m pytest tests -v -p no:platformdirs
 ```
-Expected: **39 tests passing**.
+Verified result: **31 passed**.
 
 ### Interactive Research Notebooks
 Run in sequence in Jupyter Lab or VS Code:
-
-| Notebook | Contents |
-|---|---|
-| `01_data_understanding.ipynb` | Quality profiling, duplicate check, semantic range validation |
-| `02_exploratory_data_analysis.ipynb` | Group distributions, Spearman correlations |
-| `03_statistical_analysis.ipynb` | Mann-Whitney U, Cliff's δ (95 % CI), Chi-square, BH FDR correction |
-| `04_explainable_feature_selection.ipynb` | 5-fold CV permutation importance, stability scores, TreeSHAP |
-| `05_logistic_regression_inference.ipynb` | Statsmodels logit, standardised ORs (95 % CI), VIF, attrition report |
-| `06_machine_learning_comparison.ipynb` | LR-A, RF-A, LR-B, RF-B comparison, bootstrap ROC-AUC CIs |
-| `07_final_visualizations.ipynb` | Full visual dashboard and research synthesis |
+* `notebooks/01_data_understanding.ipynb` — Quality profiling and missing target handling.
+* `notebooks/02_exploratory_data_analysis.ipynb` — Group distributions and Spearman correlations.
+* `notebooks/03_statistical_analysis.ipynb` — Mann-Whitney U, Cliff's δ (95% CI), Chi-square/Fisher, and BH FDR correction.
+* `notebooks/04_explainable_feature_selection.ipynb` — 5-fold CV permutation importance, stability scores, and TreeSHAP.
+* `notebooks/05_logistic_regression_inference.ipynb` — Statsmodels multivariable logit, standardized ORs (95% CI), attrition, and VIFs.
+* `notebooks/06_machine_learning_comparison.ipynb` — Evaluation of LR-A, RF-A, LR-B, and RF-B on held-out test data.
+* `notebooks/07_final_visualizations.ipynb` — Complete visual gallery and research synthesis.
 
 ---
 
-## 6. Key Scientific Findings
+## 6. Key Verified Scientific Findings
 
-### RQ1: Health Indicator Differences (Mann-Whitney U + Cliff's delta)
+### RQ1: Health Indicator Differences (`group_comparisons.csv`)
 
-Continuous indicators are compared using Mann-Whitney U with **Cliff's delta** (δ) as the effect size — the rank-based companion to the U statistic (range −1 … +1).
+155 eligible features were tested across the labelled cohort ($N = 97,980$; 93 significant after Benjamini-Hochberg FDR correction at $\alpha = 0.05$). Continuous variables report **median (IQR)** and **Cliff's delta** ($\delta$) with 200-replicate stratified bootstrap 95% CIs:
 
-| Feature | Median (Non-Diabetic) | Median (Diabetic) | Cliff's δ | adj-p (BH) |
+| Feature | Non-Diabetic Median (IQR) | Diabetic Median (IQR) | Cliff's δ [95% CI] | BH adj-$p$ |
 |---|---|---|---|---|
-| Age (years) | 47 | 61 | +0.55 (large) | < 0.001 |
-| BMI (kg/m²) | 26.4 | 31.8 | +0.47 (medium–large) | < 0.001 |
-| Systolic BP (mmHg) | 119 | 128 | +0.33 (medium) | < 0.001 |
-| Triglycerides (mg/dL) | 142 | 189 | +0.40 (medium) | < 0.001 |
+| Mean Arterial Pressure (mmHg) | 91.30 (11.70) | 98.30 (12.00) | +0.418 [0.411, 0.425] | < 0.001 |
+| BMI (kg/m²) | 26.79 (7.23) | 31.24 (8.42) | +0.412 [0.404, 0.420] | < 0.001 |
+| Systolic BP (mmHg) | 121.00 (18.00) | 131.00 (18.00) | +0.403 [0.397, 0.410] | < 0.001 |
+| Age (years) | 47.00 (20.00) | 55.00 (21.00) | +0.305 [0.297, 0.312] | < 0.001 |
+| Triglycerides (mg/dL) | 154.60 (86.50) | 185.75 (89.30) | +0.260 [0.250, 0.267] | < 0.001 |
 
-Categorical features use Cramér's V. Marital and employment status show moderate association (V ≈ 0.09–0.14); education and urban/rural status show negligible practical association (V < 0.01) despite statistical significance.
+For categorical variables (Chi-square / Fisher's exact with expected cell-count verification; all top features passed expected cell checks), `cardiovascular_disease` ($V = 0.370$), `metabolic_syndrome` ($V = 0.362$), `bmi_category` ($V = 0.349$), `employment_status` ($V = 0.138$, $p_{\text{adj}} < 0.001$), and `marital_status` ($V = 0.086$, $p_{\text{adj}} < 0.001$) showed meaningful associations, whereas `education_level` ($V = 0.007$, $p_{\text{adj}} = 0.509$) and `urban_rural` ($V = 0.005$, $p_{\text{adj}} = 0.394$) showed negligible differences.
 
-> **Statistical vs. practical significance:** With N ≈ 97,980, virtually all features reach p < 0.05. Effect sizes (Cliff's δ, Cramér's V) are the primary indicators of practical importance.
+### RQ2: Multivariable Adjusted Associations (`logistic_regression_inference.csv`)
 
-### RQ2: Multivariable Adjusted Associations (Logistic Regression)
+Fitted on the training partition only ($N_{\text{initial}} = 68,586$; $27,410$ excluded via complete-case deletion for covariate missingness; $N_{\text{analysed}} = 41,176$; `converged = True`; McFadden Pseudo-$R^2 = 0.1866$; maximum $\text{VIF} = 5.31$). Continuous predictors were $z$-scored prior to fitting, so **Odds Ratios represent the multiplicative change in odds per 1-SD increase**:
 
-Inferential multivariable logistic regression fitted on training data (n ≈ 68,586 complete cases). **ORs are standardised** — each OR represents the change in odds for one standard deviation increase in the continuous covariate.
-
-| Covariate | OR | 95 % CI | p-value |
+| Covariate | Adjusted OR | 95% CI | $p$-value |
 |---|---|---|---|
-| Age (1 SD) | 1.84 | 1.80 – 1.88 | < 0.001 |
-| BMI (1 SD) | 1.76 | 1.72 – 1.80 | < 0.001 |
-| Triglycerides (1 SD) | 1.21 | 1.18 – 1.24 | < 0.001 |
-| Systolic BP (1 SD) | 1.15 | 1.12 – 1.18 | < 0.001 |
+| Age (per 1 SD) | 1.56 | 1.50 – 1.63 | < 0.001 |
+| BMI (per 1 SD) | 1.93 | 1.86 – 2.00 | < 0.001 |
+| Systolic BP (per 1 SD) | 1.28 | 1.24 – 1.32 | < 0.001 |
+| Triglycerides (per 1 SD) | 1.20 | 1.16 – 1.23 | < 0.001 |
+| Sleep Hours (per 1 SD) | 0.92 | 0.90 – 0.94 | < 0.001 |
 
-Model diagnostics: McFadden Pseudo-R² ≈ 0.18 | Maximum VIF < 2.5 (no multicollinearity concern) | Converged: True.
+> **Interpretation:** All estimates reflect adjusted statistical associations within a cross-sectional cohort and do not support causal claims.
 
-> **Interpretation:** These are *adjusted statistical associations*, not causal effects. The cross-sectional observational design does not support causal inference.
+### Feature Selection & XAI (`permutation_importance_group_A.csv`, `permutation_importance_group_B.csv`)
 
-### RQ3: Predictive Value of Non-Glycemic Clinical Features (ML comparison)
+5-fold CV permutation importance was computed on a **stratified 8,000-row training subsample**. Stability is defined as the proportion of CV folds with permutation importance $> 0$. Features satisfying `mean importance > 0` and `stability >= 0.8` were selected (`21` of `68` in Set A; `39` of `155` in Set B; fallback to all eligible features is enforced if none pass).
 
-Four model combinations evaluated on the held-out test set (15 %; n ≈ 14,697). Bootstrap 95 % CIs for ROC-AUC computed from 1,000 resamples.
+### RQ3: Predictive Value of Non-Glycemic Clinical Features (`model_comparison_test.csv`, `model_paired_differences_test.csv`)
 
-| Model | ROC-AUC | 95 % CI | PR-AUC | F1 | Specificity | Brier |
+Evaluated once on the untouched held-out test partition ($N = 14,697$) with 1,000-replicate bootstrap 95% CIs:
+
+| Model | Features | ROC-AUC [95% CI] | PR-AUC [95% CI] | F1 | Specificity | Brier Score |
 |---|---|---|---|---|---|---|
-| LR-A (demog/lifestyle) | 0.919 | — | 0.862 | 0.745 | 0.849 | 0.111 |
-| RF-A (demog/lifestyle) | 0.907 | — | 0.838 | 0.754 | 0.912 | 0.108 |
-| LR-B (all eligible) | 0.994 | — | 0.980 | 0.941 | 0.961 | 0.027 |
-| RF-B (all eligible) | 0.955 | — | 0.898 | 0.808 | 0.935 | 0.084 |
+| **LR-A** (Demographic/Lifestyle) | 21 | 0.704 [0.693, 0.713] | 0.509 [0.492, 0.525] | 0.508 | 0.664 | 0.216 |
+| **RF-A** (Demographic/Lifestyle) | 21 | 0.698 [0.688, 0.708] | 0.496 [0.479, 0.514] | 0.483 | 0.796 | 0.200 |
+| **LR-B** (+ Non-Glycemic Clinical) | 39 | 0.786 [0.777, 0.795] | 0.685 [0.670, 0.697] | 0.599 | 0.773 | 0.177 |
+| **RF-B** (+ Non-Glycemic Clinical) | 39 | 0.784 [0.775, 0.793] | 0.679 [0.666, 0.693] | 0.599 | 0.886 | 0.158 |
 
-> ⚠️ **LR-B ROC-AUC = 0.994 is under investigation.** This unusually high value may indicate that some Group-B features (clinical biomarkers) carry residual target-proxy information not fully filtered by the leakage guard. Results for Group B should be interpreted with caution pending a manual audit of all Group-B features against the dataset's data-generation mechanism.
+**Paired Bootstrap Differences (Set B − Set A):**
+* **Logistic Regression (`LR-B − LR-A`):** $\Delta\text{ROC-AUC} = +0.0823$ (95% CI: $+0.0748$ to $+0.0900$); $\Delta\text{PR-AUC} = +0.1757$ (95% CI: $+0.1630$ to $+0.1884$).
+* **Random Forest (`RF-B − RF-A`):** $\Delta\text{ROC-AUC} = +0.0862$ (95% CI: $+0.0774$ to $+0.0946$); $\Delta\text{PR-AUC} = +0.1835$ (95% CI: $+0.1690$ to $+0.1967$).
+
+> **Discrepancy Note:** Earlier draft metrics (`0.919 / 0.994` in cached outputs and `0.793 / 0.797` in early draft text) were caused by (a) naive grouping defaulting clinical comorbidities/scores into Group A and (b) inclusion of `chronic_condition_count` (an exact linear sum containing `diabetes_status`, $R^2 = 1.0$) and `physical_health_score`. With strict leakage prevention and corrected feature grouping, Set A vs. Set B reflects genuine incremental value of non-glycemic clinical indicators.
 
 ---
 
-## 7. Output Files Reference
+## 7. Metric & Methodology Reference
 
-### Figures (`reports/figures/`)
-
-| File | Contents |
-|---|---|
-| `01_target_distribution.png` | Target class distribution with counts and proportions |
-| `02_missing_values.png` | Top 15 features by missingness % |
-| `03_correlation_heatmap.png` | Spearman correlation matrix (12 key clinical features) |
-| `04_group_comparisons_clinical.png` | Boxplots: age, BMI, systolic BP, triglycerides by diabetes status |
-| `05_permutation_importance_rankings.png` | Group A vs. Group B permutation importance (top 12 each) |
-| `06_feature_stability_cv.png` | CV stability scores for top 15 Group-B features |
-| `07_shap_summary_beeswarm.png` | TreeSHAP beeswarm plot (Random Forest, Group B) |
-| `08_odds_ratio_forest_plot.png` | Forest plot: adjusted ORs and 95 % CIs (RQ2) |
-| `09_roc_curves_comparison.png` | ROC curves for all 4 models (RQ3) |
-| `10_pr_curves_comparison.png` | Precision-Recall curves (RQ3) |
-| `11_confusion_matrices.png` | 2×2 confusion matrices at threshold = 0.50 |
-| `12_model_performance_comparison.png` | Bar chart: ROC-AUC, PR-AUC, F1, Accuracy, Specificity |
-
-### Tables (`reports/tables/`)
-
-| File | Contents |
-|---|---|
-| `data_quality.csv` | Per-column quality report incl. out-of-range proportions |
-| `duplicate_summary.csv` | Exact duplicate row count |
-| `feature_eligibility.csv` | Eligibility decision + exclusion reasons for all 209 columns |
-| `feature_exclusions_audit.csv` | Subset of excluded features with full exclusion reason |
-| `target_summary.csv` | Target class distribution |
-| `group_comparisons.csv` | Mann-Whitney / Chi-square results with Cliff's δ, median/IQR, BH adj-p |
-| `data_splits.csv` | Train/validation/test sizes and prevalence |
-| `logistic_regression_inference.csv` | OR, 95 % CI, p-value, beta, SE, z for all covariates |
-| `vif_analysis.csv` | VIF for all logistic regression covariates |
-| `permutation_importance_group_A.csv` | CV permutation importance + stability for Group A |
-| `permutation_importance_group_B.csv` | CV permutation importance + stability for Group B |
-| `feature_stability_cv.csv` | Same as Group B (alias) |
-| `model_comparison_validation.csv` | Validation-set metrics for all 4 models |
-| `model_comparison_test.csv` | Test-set metrics for all 4 models |
-| `bootstrap_ci_roc_auc.csv` | Bootstrap 95 % CI for test-set ROC-AUC per model |
+* **Mann-Whitney U & Cliff's Delta ($\delta$):** Rank-based nonparametric two-group test and its matched effect size ($\delta \in [-1, +1]$; $|\delta| < 0.147$ negligible, $< 0.33$ small, $< 0.474$ medium, $\ge 0.474$ large).
+* **Chi-square / Fisher's Exact & Cramér's V:** Categorical independence test (falling back to Fisher's exact for 2×2 tables with expected count $< 5$) and normalized association strength ($0$ to $1$).
+* **Benjamini-Hochberg (BH) Correction:** Controls the **False Discovery Rate (FDR)** — the expected proportion of false discoveries among rejected tests — *not* the family-wise error rate.
+* **VIF (Variance Inflation Factor):** Quantifies multicollinearity in logistic regression ($\text{VIF} > 10$ severe, $5\text{--}10$ moderate).
+* **ROC-AUC & PR-AUC:** Threshold-free discrimination metrics; PR-AUC is especially informative under the 28% class imbalance.
+* **Precision, Recall, F1, Specificity:** Threshold-dependent metrics evaluated at the default `0.50` probability cutoff (threshold not tuned on test data).
+* **Brier Score:** Mean squared error of predicted probabilities (lower indicates better calibration/accuracy; `0.0` is perfect).
 
 ---
 
 ## 8. Limitations & Scientific Integrity
 
-1. **Cross-Sectional Structure:** Data lacks longitudinal follow-up; observed associations cannot establish biological causation.
-2. **Synthetic Data Considerations:** Feature distributions indicate synthetic or augmented data generation. Results should be validated against gold-standard real-world clinical cohorts (e.g., NHANES, UK Biobank).
-3. **No Glycemic Predictors:** Fasting glucose and HbA1c excluded by design to prevent target leakage and assess non-glycemic factors rigorously.
-4. **LR-B Performance Anomaly:** LR-B ROC-AUC = 0.994 warrants further investigation — residual leakage through Group-B clinical features cannot be ruled out.
-5. **Threshold Not Optimised:** Default 0.50 classification threshold used. Clinical deployment would require threshold calibration on validation data.
-6. **No Hyperparameter Tuning:** Baseline RF hyperparameters (n_estimators=100, max_depth=15, min_samples_leaf=4) used without search. Tuning could change relative performance.
-7. **Causality:** All ORs and feature importances are *adjusted statistical associations* / *predictive contributions* — not causal effects.
-
----
-
-## 9. Methodological Notes
-
-### Effect Size Interpretation
-
-| Cliff's delta (|δ|) | Interpretation |
-|---|---|
-| < 0.147 | Negligible |
-| 0.147 – 0.33 | Small |
-| 0.33 – 0.474 | Medium |
-| ≥ 0.474 | Large |
-
-### Multiple Testing Correction
-
-**Benjamini-Hochberg (BH) procedure** controls the **False Discovery Rate (FDR)** at α = 0.05. This tolerates a small expected proportion of false discoveries (not: probability of any false discovery = FWER). With 97+ features tested simultaneously, BH is the appropriate choice over Bonferroni.
-
-### Feature Selection Stability
-
-`stability_score` = proportion of 5 CV folds where permutation importance > 0. A feature is selected when: (a) mean importance > 0 AND (b) stability ≥ 80 %. If no features pass, all eligible features for the group are used as fallback.
+1. **Cross-Sectional Structure:** Precludes longitudinal temporality and causal inference.
+2. **Synthetic Data Considerations:** Deterministic relationships (e.g., `chronic_condition_count` formula) indicate synthetic generation; findings should be validated on real clinical cohorts (e.g., NHANES).
+3. **Complete-Case Attrition in RQ2:** 40.0% of training rows (`27,410 / 68,586`) were dropped in complete-case multivariable logistic regression due to missing lab values.
+4. **Baseline Hyperparameters & Default Threshold:** Random Forest uses documented baseline hyperparameters (`n_estimators=100`, `max_depth=15`, `min_samples_leaf=4`, `class_weight="balanced"`) without hyperparameter search, and classification uses the default `0.50` threshold.

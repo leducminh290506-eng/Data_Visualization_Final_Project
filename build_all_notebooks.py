@@ -138,8 +138,8 @@ summary.columns = [f"{col}_{stat}" for col, stat in [("BMI", "Median"), ("BMI", 
 summary.index = ["Non-Diabetic (0)", "Diabetic (1)"]
 display(summary.T)"""),
     md_cell("""### Key Findings for RQ1
-1. **Age:** Individuals with diabetes are substantially older (median age ~61 vs 47 years in non-diabetic group).
-2. **BMI & Adiposity:** BMI is visibly higher among individuals with diabetes (median BMI ~31.8 vs 26.4 kg/m²).
+1. **Age:** Individuals with diabetes are older (median age 55 vs 47 years in non-diabetic group).
+2. **BMI & Adiposity:** BMI is higher among individuals with diabetes (median BMI 31.24 vs 26.79 kg/m²).
 3. **Cardiovascular & Lipid Markers:** Systolic blood pressure and serum triglycerides show notable elevation in the diabetic group.""")
 ]
 
@@ -154,8 +154,8 @@ nb3_cells = [
 To formally answer RQ1, we perform hypothesis testing across all eligible candidate features:
 - **Continuous Variables:** Mann-Whitney U test (robust to non-normality and skewness).
 - **Categorical Variables:** Chi-square test of independence.
-- **Multiple Testing Correction:** Benjamini-Hochberg False Discovery Rate (FDR) adjustment to control family-wise error rate across >100 tests.
-- **Effect Sizes:** Standardized Mean Difference (SMD) for continuous variables and Cramér's V for categorical variables."""),
+- **Multiple Testing Correction:** Benjamini-Hochberg False Discovery Rate (FDR) adjustment to control the expected proportion of false discoveries across >100 tests (not family-wise error rate).
+- **Effect Sizes:** Cliff's delta ($\delta$) with 95% confidence intervals for continuous variables (aligned with Mann-Whitney U) and Cramér's V for categorical variables."""),
     code_cell("""import sys
 from pathlib import Path
 import pandas as pd
@@ -184,8 +184,8 @@ display(cat_diffs.sort_values("effect_size", ascending=False)[
     md_cell("""### Discussion: Statistical vs. Practical Significance
 With $N = 97,980$, almost all p-values are infinitesimal ($p < 10^{-10}$). 
 Therefore, **effect sizes** are the primary metric for scientific interpretation:
-- BMI, waist circumference, age, and body fat percentage demonstrate moderate-to-large effect sizes ($|SMD| > 0.5$).
-- In contrast, variables such as education level, urban/rural residence, and annual income display negligible effect sizes (Cramér's $V < 0.05$), indicating minimal practical disparity between groups.""")
+- BMI, waist circumference, age, and triglycerides demonstrate the largest rank-based differences (Cliff's $\delta$).
+- In contrast, variables such as education level, urban/rural residence, and annual income display negligible effect sizes (Cramér's $V < 0.05$ or $|\delta| < 0.147$), indicating minimal practical disparity between groups.""")
 ]
 
 # -------------------------------------------------------------
@@ -265,8 +265,8 @@ print(f"\\nMaximum VIF observed: {max_vif:.2f} (Multicollinearity is well within
     md_cell("""### 2. Odds Ratio Forest Plot"""),
     code_cell("""display(Image(filename=str(ROOT / "reports" / "figures" / "08_odds_ratio_forest_plot.png"), width=800))"""),
     md_cell("""### Interpretation of Findings for RQ2
-- **Age (Standardized):** Substantially increases the odds of diabetes status ($OR > 1.8$, $p < 0.001$), holding other clinical and lifestyle variables constant.
-- **BMI (Standardized):** Demonstrates strong positive adjusted association ($OR > 1.7$, $p < 0.001$).
+- **Age (Standardized):** Substantially increases the adjusted odds of diabetes status ($OR = 1.56$, 95% CI $1.50-1.63$, $p < 0.001$), holding other clinical and lifestyle variables constant.
+- **BMI (Standardized):** Demonstrates strong positive adjusted association ($OR = 1.93$, 95% CI $1.86-2.00$, $p < 0.001$).
 - **Triglycerides & Blood Pressure:** Show significant independent adjusted associations with diabetes status.
 - **Sedentary Lifestyle:** Higher sedentary hours per day exhibit elevated adjusted odds of diabetes status.""")
 ]

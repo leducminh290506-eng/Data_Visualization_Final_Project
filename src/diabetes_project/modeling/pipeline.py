@@ -12,13 +12,13 @@ Logistic Regression (LR)
 Random Forest (RF)
     sklearn RandomForestClassifier — a bagged ensemble of CART decision trees.
     Key hyperparameters (baseline, not tuned):
-        n_estimators   = 100  (number of trees; higher reduces variance)
-        max_depth      = 15   (limits tree depth to prevent overfitting)
-        min_samples_leaf = 4  (minimum leaf size for regularisation)
-        class_weight   = 'balanced' (adjusts sample weights inversely
-                         proportional to class frequencies)
-        n_jobs         = -1   (parallelises across all CPU cores)
-        random_state   = 42   (reproducibility)
+        n_estimators     = 100  (number of trees; higher reduces variance)
+        max_depth        = 15   (limits tree depth to prevent overfitting)
+        min_samples_leaf = 4    (minimum leaf size for regularisation)
+        class_weight     = 'balanced' (adjusts sample weights inversely
+                           proportional to class frequencies)
+        n_jobs           = -1   (parallelises across all CPU cores)
+        random_state     = 42   (reproducibility)
     No hyperparameter search was performed; these defaults were chosen to give
     a reasonable bias–variance balance.  Future work should use RandomizedSearchCV.
 
@@ -108,14 +108,8 @@ from sklearn.preprocessing import OneHotEncoder, StandardScaler
 def make_preprocessor(X: pd.DataFrame, scale: bool) -> ColumnTransformer:
     """Build a ColumnTransformer for the given feature matrix.
 
-    Parameters
-    ----------
-    X     : Feature DataFrame (used to infer numeric vs. categorical columns).
-    scale : If True, add StandardScaler after median imputation for numeric cols.
-
-    Notes
-    -----
-    The transformer is *not fitted here*.  Call ``Pipeline.fit()`` to fit.
+    The transformer is *not fitted here*. Call ``Pipeline.fit()`` on training
+    data only.
     """
     numeric = X.select_dtypes(include=np.number).columns.tolist()
     categorical = [c for c in X.columns if c not in numeric]
@@ -132,17 +126,7 @@ def make_preprocessor(X: pd.DataFrame, scale: bool) -> ColumnTransformer:
 
 
 def make_model(model_name: str, X: pd.DataFrame) -> Pipeline:
-    """Construct an unfitted sklearn Pipeline for the named model.
-
-    Parameters
-    ----------
-    model_name : ``'logistic_regression'`` or ``'random_forest'``.
-    X          : Feature DataFrame (used to infer column types for preprocessing).
-
-    Returns
-    -------
-    sklearn Pipeline with steps ``preprocessor`` and ``model``.
-    """
+    """Construct an unfitted sklearn Pipeline for the named model."""
     if model_name == "logistic_regression":
         estimator = LogisticRegression(
             max_iter=500,
@@ -171,36 +155,33 @@ def make_model(model_name: str, X: pd.DataFrame) -> Pipeline:
 
 
 # ---------------------------------------------------------------------------
-# Evaluation
+# Evaluation & Bootstrap Confidence Intervals
 # ---------------------------------------------------------------------------
 
+def _metrics_from_outputs(
+    y_true: np.ndarray | pd.Series,
+    predictions: np.ndarray,
+    probabilities: np.ndarray,
+) -> dict[str, float]:
+    """Compute all 8 classification metrics from precomputed outputs."""
+    tn, fp, fn, tp = confusion_matrix(y_true, predictions, labels=[0, 1]).ravel()
+    return {
+        "accuracy": float(accuracy_score(y_true, predictions)),
+        "precision": float(precision_score(y_true, predictions, zero_division=0)),
+        "recall": float(recall_score(y_true, predictions, zero_division=0)),
+        "f1": float(f1_score(y_true, predictions, zero_division=0)),
+        "roc_auc": float(roc_auc_score(y_true, probabilities)),
+        "pr_auc": float(average_precision_score(y_true, probabilities)),
+        "specificity": float(tn / (tn + fp)) if (tn + fp) > 0 else float("nan"),
+        "brier_score": float(brier_score_loss(y_true, probabilities)),
+    }
+
+
 def evaluate_model(model: Pipeline, X: pd.DataFrame, y: pd.Series) -> dict[str, float]:
-    """Compute all classification metrics for a fitted pipeline.
-
-    Parameters
-    ----------
-    model : Fitted sklearn Pipeline.
-    X     : Feature DataFrame (test or validation partition).
-    y     : True binary labels aligned with X.
-
-    Returns
-    -------
-    Dict with keys: accuracy, precision, recall, f1, roc_auc, pr_auc,
-    specificity, brier_score.
-    """
+    """Compute all classification metrics for a fitted pipeline."""
     predictions = model.predict(X)
     probabilities = model.predict_proba(X)[:, 1]
-    tn, fp, fn, tp = confusion_matrix(y, predictions, labels=[0, 1]).ravel()
-    return {
-        "accuracy": float(accuracy_score(y, predictions)),
-        "precision": float(precision_score(y, predictions, zero_division=0)),
-        "recall": float(recall_score(y, predictions, zero_division=0)),
-        "f1": float(f1_score(y, predictions, zero_division=0)),
-        "roc_auc": float(roc_auc_score(y, probabilities)),
-        "pr_auc": float(average_precision_score(y, probabilities)),
-        "specificity": float(tn / (tn + fp)) if (tn + fp) > 0 else float("nan"),
-        "brier_score": float(brier_score_loss(y, probabilities)),
-    }
+    return _metrics_from_outputs(y, predictions, probabilities)
 
 
 def bootstrap_ci(
@@ -212,37 +193,29 @@ def bootstrap_ci(
     ci_level: float = 0.95,
     random_state: int = 42,
 ) -> tuple[float, float]:
-    """Compute bootstrap confidence interval for a single metric on the test set.
+    """Compute percentile bootstrap CI for a single metric on test outputs.
 
-    Parameters
-    ----------
-    model        : Fitted sklearn Pipeline.
-    X            : Test feature DataFrame.
-    y            : True binary labels aligned with X.
-    metric       : Key returned by ``evaluate_model`` to bootstrap.
-    n_bootstrap  : Number of bootstrap samples.
-    ci_level     : Confidence level (default 0.95 → 95 % CI).
-    random_state : Random seed for reproducibility.
-
-    Returns
-    -------
-    (ci_lower, ci_upper) : tuple of floats
+    Precomputes predictions/probabilities once for fast evaluation across
+    bootstrap resamples.
     """
     rng = np.random.default_rng(random_state)
-    n = len(y)
-    scores = []
-    y_arr = np.asarray(y)
-    X_reset = X.reset_index(drop=True)
+    y_arr = np.asarray(y, dtype=int)
+    preds = np.asarray(model.predict(X))
+    probs = np.asarray(model.predict_proba(X)[:, 1])
+    n = len(y_arr)
+    scores: list[float] = []
 
     for _ in range(n_bootstrap):
         idx = rng.integers(0, n, size=n)
-        X_boot = X_reset.iloc[idx]
-        y_boot = pd.Series(y_arr[idx])
-        # Skip bootstrap samples with only one class
-        if y_boot.nunique() < 2:
+        y_boot = y_arr[idx]
+        if np.unique(y_boot).size < 2:
             continue
-        m = evaluate_model(model, X_boot, y_boot)
-        scores.append(m[metric])
+        if metric == "roc_auc":
+            scores.append(float(roc_auc_score(y_boot, probs[idx])))
+        elif metric == "pr_auc":
+            scores.append(float(average_precision_score(y_boot, probs[idx])))
+        else:
+            scores.append(_metrics_from_outputs(y_boot, preds[idx], probs[idx])[metric])
 
     alpha = (1.0 - ci_level) / 2.0
     return (
@@ -251,10 +224,75 @@ def bootstrap_ci(
     )
 
 
+def paired_bootstrap_diff_ci(
+    model_a: Pipeline,
+    X_a: pd.DataFrame,
+    model_b: Pipeline,
+    X_b: pd.DataFrame,
+    y: pd.Series,
+    metrics: tuple[str, ...] = ("roc_auc", "pr_auc"),
+    n_bootstrap: int = 1000,
+    ci_level: float = 0.95,
+    random_state: int = 42,
+) -> list[dict[str, float | str]]:
+    """Compute paired bootstrap 95% CIs for (Set B - Set A) metric differences.
+
+    Resamples the exact same observation indices for both models on the test
+    set so subject-level correlation is properly preserved.
+    """
+    y_arr = np.asarray(y, dtype=int)
+    prob_a = np.asarray(model_a.predict_proba(X_a)[:, 1])
+    prob_b = np.asarray(model_b.predict_proba(X_b)[:, 1])
+    pred_a = np.asarray(model_a.predict(X_a))
+    pred_b = np.asarray(model_b.predict(X_b))
+
+    point_a = _metrics_from_outputs(y_arr, pred_a, prob_a)
+    point_b = _metrics_from_outputs(y_arr, pred_b, prob_b)
+
+    rng = np.random.default_rng(random_state)
+    n = len(y_arr)
+    boot_diffs: dict[str, list[float]] = {m: [] for m in metrics}
+
+    for _ in range(n_bootstrap):
+        idx = rng.integers(0, n, size=n)
+        y_boot = y_arr[idx]
+        if np.unique(y_boot).size < 2:
+            continue
+        for m in metrics:
+            if m == "roc_auc":
+                val_a = float(roc_auc_score(y_boot, prob_a[idx]))
+                val_b = float(roc_auc_score(y_boot, prob_b[idx]))
+            elif m == "pr_auc":
+                val_a = float(average_precision_score(y_boot, prob_a[idx]))
+                val_b = float(average_precision_score(y_boot, prob_b[idx]))
+            else:
+                val_a = _metrics_from_outputs(y_boot, pred_a[idx], prob_a[idx])[m]
+                val_b = _metrics_from_outputs(y_boot, pred_b[idx], prob_b[idx])[m]
+            boot_diffs[m].append(val_b - val_a)
+
+    alpha = (1.0 - ci_level) / 2.0
+    rows: list[dict[str, float | str]] = []
+    for m in metrics:
+        diffs = np.asarray(boot_diffs[m], dtype=float)
+        diff_point = float(point_b[m] - point_a[m])
+        ci_lo = float(np.percentile(diffs, alpha * 100))
+        ci_hi = float(np.percentile(diffs, (1.0 - alpha) * 100))
+        rows.append({
+            "metric": m,
+            "score_set_A": float(point_a[m]),
+            "score_set_B": float(point_b[m]),
+            "diff_B_minus_A": diff_point,
+            "ci_lower_95": ci_lo,
+            "ci_upper_95": ci_hi,
+            "ci_excludes_zero": bool((ci_lo > 0) or (ci_hi < 0)),
+        })
+    return rows
+
+
 def permutation_ranking(
     model: Pipeline, X: pd.DataFrame, y: pd.Series
 ) -> pd.DataFrame:
-    """Single-pass permutation importance (used by legacy run_analysis.py).
+    """Single-pass permutation importance (used only by legacy scripts).
 
     Prefer ``evaluate_cv_permutation_importance`` from ``feature_selection``
     for the main pipeline — it provides cross-validated stability scores.

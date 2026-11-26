@@ -1,0 +1,13 @@
+feature,dtype,n_unique,missing_count,missing_pct,out_of_range_pct,is_constant,is_identifier_like,target_column,eligible,exclusion_reason,feature_group,review_flag,eligible_in_training,included_in_primary_b_candidates,excluded_from_restricted_b_candidates
+kidney_disease_status,str,4,0,0.0,,False,False,False,True,,non_glycemic_clinical,review: clinical comorbidity (possible microvascular sequela),True,True,True
+coronary_artery_disease,str,2,0,0.0,,False,False,False,True,,non_glycemic_clinical,review: clinical comorbidity (possible macrovascular sequela),True,True,True
+stroke_history,str,2,0,0.0,,False,False,False,True,,non_glycemic_clinical,review: clinical comorbidity (possible macrovascular sequela),True,True,True
+kidney_disease,str,2,0,0.0,,False,False,False,True,,non_glycemic_clinical,review: clinical comorbidity (possible microvascular sequela),True,True,True
+blood_pressure_medication,str,2,0,0.0,,False,False,False,True,,non_glycemic_clinical,review: pharmacological treatment (potential confounding by indication),True,True,True
+statin_use,str,2,0,0.0,,False,False,False,True,,non_glycemic_clinical,review: pharmacological treatment (potential post-diagnosis / confounding by indication),True,True,True
+medication_adherence_percent,float64,891,6902,10.063278220044907,,False,False,False,True,,non_glycemic_clinical,review: treatment adherence (applies primarily to medicated patients),True,True,True
+annual_checkup,str,2,0,0.0,,False,False,False,True,,non_glycemic_clinical,review: clinical care utilization (screening/surveillance indicator),True,True,True
+doctor_visit_frequency,str,5,0,0.0,,False,False,False,True,,non_glycemic_clinical,review: clinical care utilization (surveillance/management indicator),True,True,True
+nutritionist_visits_per_year,int64,10,0,0.0,,False,False,False,True,,non_glycemic_clinical,review: clinical care utilization (may reflect post-diagnosis counselling),True,True,True
+hospitalization_history,str,5,0,0.0,,False,False,False,True,,non_glycemic_clinical,review: clinical care utilization (may reflect downstream events),True,True,True
+emergency_visit_history,str,5,0,0.0,,False,False,False,True,,non_glycemic_clinical,review: clinical care utilization (may reflect downstream events),True,True,True

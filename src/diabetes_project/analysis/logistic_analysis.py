@@ -53,27 +53,49 @@ from statsmodels.stats.outliers_influence import variance_inflation_factor
 # ---------------------------------------------------------------------------
 
 def compute_vif(X: pd.DataFrame) -> pd.DataFrame:
-    """Calculate Variance Inflation Factor (VIF) for all design matrix columns.
+    """Calculate Variance Inflation Factor (VIF) for design matrix columns.
 
-    Parameters
-    ----------
-    X : Design matrix including the intercept constant column (``const``).
-
-    Returns
-    -------
-    DataFrame sorted by VIF descending with columns: feature, vif.
+    Handles undefined or non-finite VIF values (e.g. from zero-variance or
+    perfectly collinear columns) cleanly by coercing non-finite outputs to NaN
+    and recording ``vif_status``.
     """
     vif_data = []
-    # Exclude the intercept column from VIF computation
     cols = [c for c in X.columns if c != "const"]
+    X_numeric = X.astype(float)
+    X_values = X_numeric.to_numpy()
+
     for col in cols:
-        col_idx = X.columns.get_loc(col)
-        try:
-            val = variance_inflation_factor(X.values, col_idx)
-        except Exception:
-            val = np.nan
-        vif_data.append({"feature": col, "vif": float(val)})
-    return pd.DataFrame(vif_data).sort_values("vif", ascending=False)
+        col_idx = X_numeric.columns.get_loc(col)
+        col_vals = X_values[:, col_idx]
+        if not np.all(np.isfinite(col_vals)) or np.nanstd(col_vals) == 0:
+            vif_data.append({
+                "feature": col,
+                "vif": np.nan,
+                "vif_status": "undefined_constant_or_nonfinite",
+            })
+            continue
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            try:
+                val = float(variance_inflation_factor(X_values, col_idx))
+            except Exception:
+                val = np.nan
+        if not np.isfinite(val):
+            vif_data.append({
+                "feature": col,
+                "vif": np.nan,
+                "vif_status": "undefined_collinear",
+            })
+        else:
+            vif_data.append({
+                "feature": col,
+                "vif": val,
+                "vif_status": "ok",
+            })
+
+    if not vif_data:
+        return pd.DataFrame(columns=["feature", "vif", "vif_status"])
+    return pd.DataFrame(vif_data).sort_values("vif", ascending=False, na_position="last")
 
 
 def fit_multivariable_logistic_regression(
@@ -102,14 +124,7 @@ def fit_multivariable_logistic_regression(
     vif_df     : DataFrame with VIF multicollinearity diagnostics.
     metadata   : Dict with nobs, converged, prsquared, aic, bic, llf, llnull,
                  llr_pvalue, n_excluded_missing, n_original.
-
-    Notes
-    -----
-    Missing values in any covariate or the target are excluded via
-    complete-case analysis.  The number excluded is reported in ``metadata``
-    as ``n_excluded_missing``.
     """
-    # ── Complete-case selection ───────────────────────────────────────────────
     all_cols = [target] + continuous_features + categorical_features
     available_cols = [c for c in all_cols if c in df.columns]
     n_original = len(df)
@@ -118,23 +133,21 @@ def fit_multivariable_logistic_regression(
 
     if n_excluded > 0:
         warnings.warn(
-            f"Logistic regression: {n_excluded:,} rows excluded due to missing "
-            f"values in covariates or target (complete-case analysis). "
+            f"Logistic regression: {n_excluded:,} of {n_original:,} rows excluded "
+            f"due to missing values in covariates or target (complete-case analysis). "
             f"N analysed = {len(clean_df):,}.",
             UserWarning, stacklevel=2,
         )
 
     y = clean_df[target].astype(int)
 
-    # ── Continuous covariate processing ──────────────────────────────────────
     cont_cols = [c for c in continuous_features if c in clean_df.columns]
     X_cont = clean_df[cont_cols].copy()
-    if standardize_continuous:
+    if standardize_continuous and cont_cols:
         means = X_cont.mean()
         stds = X_cont.std().replace(0, 1)
         X_cont = (X_cont - means) / stds
 
-    # ── Categorical covariate processing (reference category dropped) ─────────
     cat_cols = [c for c in categorical_features if c in clean_df.columns]
     if cat_cols:
         X_cat = pd.get_dummies(clean_df[cat_cols], drop_first=True, dtype=float)
@@ -142,7 +155,6 @@ def fit_multivariable_logistic_regression(
     else:
         X = X_cont.copy()
 
-    # ── Fit model ─────────────────────────────────────────────────────────────
     X = sm.add_constant(X)
     logit_model = sm.Logit(y, X)
     fitted = logit_model.fit(disp=False, maxiter=200)
@@ -155,10 +167,8 @@ def fit_multivariable_logistic_regression(
             UserWarning, stacklevel=2,
         )
 
-    # ── VIF diagnostics ───────────────────────────────────────────────────────
     vif_df = compute_vif(X)
 
-    # ── Coefficients, ORs, 95 % CIs ──────────────────────────────────────────
     params = fitted.params
     conf = fitted.conf_int()
     conf.columns = ["ci_lower_beta", "ci_upper_beta"]
@@ -174,11 +184,11 @@ def fit_multivariable_logistic_regression(
         "ci_upper_or": np.exp(conf["ci_upper_beta"].values),
     })
 
-    # ── Model metadata ────────────────────────────────────────────────────────
+    finite_vifs = vif_df["vif"].dropna()
     metadata = {
         "nobs": int(fitted.nobs),
-        "n_original": n_original,
-        "n_excluded_missing": n_excluded,
+        "n_original": int(n_original),
+        "n_excluded_missing": int(n_excluded),
         "converged": bool(fitted.mle_retvals.get("converged", True)),
         "llf": float(fitted.llf),
         "llnull": float(fitted.llnull),
@@ -186,6 +196,8 @@ def fit_multivariable_logistic_regression(
         "prsquared": float(fitted.prsquared),
         "aic": float(fitted.aic),
         "bic": float(fitted.bic),
+        "max_vif": float(finite_vifs.max()) if not finite_vifs.empty else float("nan"),
+        "n_undefined_vif": int(vif_df["vif"].isna().sum()),
     }
 
     return results, vif_df, metadata
