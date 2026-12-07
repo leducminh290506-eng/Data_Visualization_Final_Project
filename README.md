@@ -117,7 +117,13 @@ git clone https://github.com/leducminh290506-eng/Data_Visualiztion_Final_Project
 cd Data_Visualiztion_Final_Project
 ```
 
-### Step 2: Create & Activate a Virtual Environment
+### Step 2: Switch to the Research Branch (`fix/targeted-research-fixes`)
+The default branch (`main`) does not contain the final pipeline and fixes; check out `fix/targeted-research-fixes` before installing or running:
+```powershell
+git checkout fix/targeted-research-fixes
+```
+
+### Step 3: Create & Activate a Virtual Environment
 
 **Windows (PowerShell):**
 ```powershell
@@ -132,14 +138,14 @@ python3 -m venv .venv
 source .venv/bin/activate
 ```
 
-### Step 3: Install Dependencies & Local Package
+### Step 4: Install Dependencies & Local Package
 ```powershell
 python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
 python -m pip install -e .
 ```
 
-### Step 4: Verify Installation With the Automated Test Suite
+### Step 5: Verify Installation With the Automated Test Suite
 ```powershell
 python -m pytest tests -v
 ```
@@ -149,7 +155,7 @@ python -m pytest tests -v -p no:platformdirs
 ```
 Verified result: **33 passed** across `tests/test_full_pipeline.py`, `tests/test_sensitivity_analysis.py`, and `tests/test_validation.py`.
 
-### Step 5: Run the Canonical Research Pipeline
+### Step 6: Run the Canonical Research Pipeline
 ```powershell
 python run_full_research.py
 ```
@@ -158,15 +164,15 @@ python run_full_research.py
 * **Outputs generated:** `20` files in `reports/tables/` (`19` CSVs + `permutation_cache_meta.json`) and `12` 300-DPI PNG figures in `reports/figures/`.
 * **Cache invalidation:** `permutation_importance_group_A.csv` and `permutation_importance_group_B.csv` are paired with SHA-256 signatures in `reports/tables/permutation_cache_meta.json`. Subsequent runs skip recomputing CV permutation importance unless the dataset file, candidate feature lists, model configuration, or CV/sampling parameters change.
 
-### Step 6: Run the RQ3 Sensitivity Analysis (Optional Verification)
-**Run only after Step 5**, because it validates against `reports/tables/feature_review_flags.csv`:
+### Step 7: Run the RQ3 Sensitivity Analysis (Optional Verification)
+**Run only after Step 6**, because it validates against `reports/tables/feature_review_flags.csv`:
 ```powershell
 python run_sensitivity_analysis.py
 ```
 This regenerates all 6 files in `reports/sensitivity_analysis/` (`sensitivity_feature_sets.csv`, `sensitivity_flagged_features.csv`, `sensitivity_model_comparison.csv`, `sensitivity_paired_bootstrap.csv`, `sensitivity_summary.csv`, and `sensitivity_model_comparison.png`).
 
-### Step 7: Explore the Interactive Research Notebooks
-**Run only after Step 5**, as the notebooks load the generated CSVs and figures from `reports/tables/` and `reports/figures/`. Launch Jupyter Lab (or open the workspace in VS Code with the `.venv` interpreter selected):
+### Step 8: Explore the Interactive Research Notebooks
+**Run only after Step 6**, as the notebooks load the generated CSVs and figures from `reports/tables/` and `reports/figures/`. Launch Jupyter Lab (or open the workspace in VS Code with the `.venv` interpreter selected):
 ```powershell
 jupyter lab
 ```
