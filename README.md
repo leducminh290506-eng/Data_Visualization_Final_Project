@@ -2,7 +2,7 @@
 
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Tests: 31 passing](https://img.shields.io/badge/tests-31%20passing-brightgreen.svg)]()
+[![Tests: 31 passing](https://img.shields.io/badge/tests-31%20passing-brightgreen.svg)]
 
 ## 1. Project Overview & Research Objectives
 
